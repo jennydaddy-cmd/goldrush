@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>금 투자 수익률 계산기</title>
-<meta name="claude:search" content="금 매입 내역(10건, 총 625g)을 담은 수익률 계산기. 열 때마다 KRX 금시세를 조회해 반영하고, 현재 단가를 직접 입력할 수도 있다. 전체와 매입 건별 평가금액, 수익, 수익률이 즉시 계산된다. 금빛 톤의 카드형 대시보드이며 투자 현황표, 금시세 손익 계산기와 비슷하다.">
+<meta name="claude:search" content="금 매입 내역(10건, 총 625g)을 담은 수익률 계산기. 열 때마다 국제 금시세를 원화로 환산해 반영하고 현재 단가를 직접 입력할 수도 있다. 전체와 매입 건별 평가금액, 수익, 수익률이 즉시 계산된다. 금빛 톤의 카드형 대시보드이며 투자 현황표, 금시세 손익 계산기와 비슷하다.">
 <style>
 :root{--bg:#faf7f0;--card:#fff;--ink:#2a2418;--mute:#8a8070;--line:#e9e2d0;--gold:#b8892b;--up:#d6362f;--down:#2f64c9;--bar:#efe8d6}
 @media(prefers-color-scheme:dark){:root{--bg:#17140d;--card:#221e14;--ink:#f3ecda;--mute:#a09676;--line:#383121;--gold:#e0b04c;--up:#ff6b61;--down:#6f9bff;--bar:#332d1e}}
@@ -45,10 +45,14 @@ h1{font-size:22px;margin:0 0 4px}
     <button id="reset" type="button">엑셀 기준값(160,050)</button>
   </div>
   <div class="btns"><button id="fetch" type="button">실시간 금시세 조회</button></div>
+  <div>
+    <label for="adj">시세 보정 (%)</label>
+    <div class="field adj"><input id="adj" type="text" inputmode="decimal" value="0" autocomplete="off"><span>%</span></div>
+  </div>
   <div class="hint" id="hint"></div>
   <div class="hint" id="live"></div>
 </section>
-<style>#fetch{border-color:var(--gold);color:var(--gold);font-weight:600}#fetch:disabled{opacity:.5;cursor:wait}#live a{color:var(--gold);margin-left:6px}</style>
+<style>#fetch{border-color:var(--gold);color:var(--gold);font-weight:600}#fetch:disabled{opacity:.5;cursor:wait}#live a{color:var(--gold);margin-left:6px}.field.adj{border-width:1px}.field.adj input{font-size:16px;width:70px;padding:8px 0}</style>
 
 <style>
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0}
@@ -146,32 +150,76 @@ $("p1").onclick=()=>{$("price").value=f(parse($("price").value)+1000);calc()};
 $("reset").onclick=()=>{$("price").value=f(BASE);calc()};
 calc();
 
-// ---- 실시간 금시세 조회 (Claude 웹검색) ----
-let edited=false,reqId=0;
-const liveEl=$("live"),btn=$("fetch");
-for(const id of ["price","m1","p1","reset"])$(id).addEventListener(id==="price"?"input":"click",e=>{if(e.isTrusted){edited=true;reqId++;liveEl.textContent="수동 입력 값으로 계산 중"}});
+// ---- 실시간 금시세 조회 ----
+// 1) 국제 금 현물가(XAU/USD) × 원/달러 환율 → 원/g 환산 (브라우저에서 직접 호출, GitHub Pages 등 어디서나 동작)
+// 2) 모두 실패하고 Claude 아티팩트 안에서 열린 경우에만 Claude 웹검색(KRX 금시장 시세)을 대체 수단으로 사용
+const OZ=31.1034768;
+let reqId=0,raw=null,rawInfo="";
+const liveEl=$("live"),btn=$("fetch"),adjEl=$("adj");
+try{const a=localStorage.getItem("gold-adj");if(a!==null&&!isNaN(parseFloat(a)))adjEl.value=a}catch(e){}
+const adj=()=>{const v=parseFloat(String(adjEl.value).replace(/[^0-9.\-]/g,""));return isNaN(v)?0:v};
 function setLive(msg,links){
   liveEl.textContent=msg;
-  for(const s of links||[]){if(typeof s.url==="string"&&/^https:\/\//.test(s.url)){const a=document.createElement("a");a.href=s.url;a.target="_blank";a.rel="noopener";a.textContent=s.title||"출처";liveEl.appendChild(a)}}
+  for(const s of links||[]){if(s&&typeof s.url==="string"&&/^https:\/\//.test(s.url)){const a=document.createElement("a");a.href=s.url;a.target="_blank";a.rel="noopener";a.textContent=s.title||"출처";liveEl.appendChild(a)}}
 }
+async function getJson(url,ms=8000){
+  const c=new AbortController(),t=setTimeout(()=>c.abort(),ms);
+  try{const r=await fetch(url,{signal:c.signal,cache:"no-store"});if(!r.ok)throw new Error("HTTP "+r.status);return await r.json()}
+  finally{clearTimeout(t)}
+}
+const okPrice=p=>Number.isFinite(p)&&p>=30000&&p<=2000000;
+const SOURCES=[
+  {name:"xaus.com 금 현물가(KRW/g)",url:"https://xaus.com",run:async()=>{
+    const d=await getJson("https://xaus.com/api/v1/spot?currency=KRW&unit=gram");
+    return {price:Number(d&&d.xau&&d.xau.price),asOf:d&&(d.updated_at||d.timestamp||d.as_of)||""}}},
+  {name:"gold-api.com 금 현물가 × open.er-api.com 환율",url:"https://gold-api.com",run:async()=>{
+    const [g,fx]=await Promise.all([getJson("https://api.gold-api.com/price/XAU"),getJson("https://open.er-api.com/v6/latest/USD")]);
+    const krw=Number(fx&&fx.rates&&fx.rates.KRW),usd=Number(g&&g.price);
+    return {price:usd/OZ*krw,asOf:g&&g.updatedAt||""}}}
+];
+function show(){
+  if(raw===null)return;
+  const a=adj(),p=Math.round(raw*(1+a/100));
+  $("price").value=f(p);calc();
+  const t=new Date().toLocaleTimeString("ko-KR");
+  setLive("조회 시세 "+f(p)+"원/g"+(a?` (원시세 ${f(raw)}원 ${a>0?"+":""}${a}% 보정)`:"")+" · "+rawInfo+" · 조회 "+t,lastLinks);
+}
+let lastLinks=[];
 async function fetchPrice(){
   const my=++reqId;
   btn.disabled=true;setLive("금시세 조회 중...");
+  const errs=[];
+  for(const s of SOURCES){
+    try{
+      const r=await s.run();
+      if(my!==reqId)return;
+      if(!okPrice(r.price))throw new Error("값 이상");
+      raw=r.price;lastLinks=[{title:s.name,url:s.url}];
+      rawInfo="국제 현물가 환산"+(r.asOf?" · 기준 "+r.asOf:"")+" · 국내 KRX 시세와 차이가 날 수 있어 보정(%) 사용 가능";
+      show();btn.disabled=false;return;
+    }catch(e){errs.push(s.name+": "+(e&&e.message||e))}
+  }
+  // 대체 수단: Claude 아티팩트 안에서만 사용 가능
   try{
-    const sample=await claude.use("sample");
-    if(!sample){setLive("시세 조회를 사용할 수 없어 직접 입력 값을 사용합니다.");return}
-    const r=await sample.json("오늘은 "+new Date().toISOString().slice(0,10)+"입니다. 웹에서 한국거래소(KRX) 금시장 금 99.99% 1g의 가장 최근 종가(또는 현재가)를 원/g 단위로 찾아주세요. 반드시 JSON만 답하세요: {\"price\":숫자(원/g, 쉼표 없이),\"asOf\":\"기준 날짜와 시각\",\"basis\":\"예: KRX 금시장 종가\",\"sources\":[{\"title\":\"출처명\",\"url\":\"https://...\"}]}",{webSearch:true,cache:false});
-    if(my!==reqId)return;
-    const p=Math.round(Number(String(r&&r.price).replace(/[^0-9.]/g,"")));
-    if(!(p>=30000&&p<=2000000))throw new Error("시세 값을 확인할 수 없습니다");
-    $("price").value=f(p);calc();
-    setLive("조회된 시세 "+f(p)+"원 · "+(r.basis||"")+" · 기준 "+(r.asOf||"확인 불가")+" (조회 "+new Date().toLocaleTimeString("ko-KR")+")",Array.isArray(r.sources)?r.sources.slice(0,3):[]);
-  }catch(e){
-    if(my!==reqId)return;
-    setLive("시세 조회 실패: "+(e&&e.message||"알 수 없는 오류")+" — 직접 입력하거나 다시 조회해 주세요.");
-  }finally{if(my===reqId||!btn.disabled)btn.disabled=false;btn.disabled=false}
+    const sample=window.claude&&window.claude.use?await window.claude.use("sample"):null;
+    if(sample){
+      const r=await sample.json("오늘은 "+new Date().toISOString().slice(0,10)+"입니다. 웹에서 한국거래소(KRX) 금시장 금 99.99% 1g의 가장 최근 종가(또는 현재가)를 원/g 단위로 찾아주세요. 반드시 JSON만 답하세요: {\"price\":숫자(원/g, 쉼표 없이),\"asOf\":\"기준 날짜와 시각\",\"basis\":\"예: KRX 금시장 종가\",\"sources\":[{\"title\":\"출처명\",\"url\":\"https://...\"}]}",{webSearch:true,cache:false});
+      if(my!==reqId)return;
+      const p=Math.round(Number(String(r&&r.price).replace(/[^0-9.]/g,"")));
+      if(!okPrice(p))throw new Error("값 이상");
+      raw=p;lastLinks=Array.isArray(r.sources)?r.sources.slice(0,3):[];
+      rawInfo=(r.basis||"웹 검색 시세")+" · 기준 "+(r.asOf||"확인 불가");
+      show();btn.disabled=false;return;
+    }
+  }catch(e){errs.push("Claude 검색: "+(e&&e.message||e))}
+  if(my!==reqId)return;
+  setLive("시세 조회에 실패했습니다. 현재단가를 직접 입력하거나 다시 조회해 주세요.");
+  btn.disabled=false;
 }
-btn.onclick=()=>{edited=false;fetchPrice()};
+btn.onclick=fetchPrice;
+// 직접 입력하면 진행 중인 조회 결과가 입력값을 덮어쓰지 않도록 취소
+for(const id of ["price","m1","p1","reset"])$(id).addEventListener(id==="price"?"input":"click",e=>{if(e.isTrusted){reqId++;raw=null;btn.disabled=false;liveEl.textContent="직접 입력한 값으로 계산 중"}});
+adjEl.addEventListener("input",()=>{try{localStorage.setItem("gold-adj",adjEl.value)}catch(e){}show()});
 fetchPrice();
 </script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
