@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>금 투자 수익률 계산기</title>
-<meta name="claude:search" content="금 매입 내역(10건, 총 625g)을 담은 수익률 계산기. 열 때마다 국제 금시세를 원화로 환산해 반영하고 현재 단가를 직접 입력할 수도 있다. 전체와 매입 건별 평가금액, 수익, 수익률이 즉시 계산된다. 금빛 톤의 카드형 대시보드이며 투자 현황표, 금시세 손익 계산기와 비슷하다.">
+<meta name="claude:search" content="금 매입 내역(10건, 총 625g)을 담은 수익률 계산기. 최근 60일 금시세 그래프가 있고 열 때마다 국제 금시세를 원화로 환산해 반영하고 현재 단가를 직접 입력할 수도 있다. 전체와 매입 건별 평가금액, 수익, 수익률이 즉시 계산된다. 금빛 톤의 카드형 대시보드이며 투자 현황표, 금시세 손익 계산기와 비슷하다.">
 <style>
 :root{--bg:#faf7f0;--card:#fff;--ink:#2a2418;--mute:#8a8070;--line:#e9e2d0;--gold:#b8892b;--up:#d6362f;--down:#2f64c9;--bar:#efe8d6}
 @media(prefers-color-scheme:dark){:root{--bg:#17140d;--card:#221e14;--ink:#f3ecda;--mute:#a09676;--line:#383121;--gold:#e0b04c;--up:#ff6b61;--down:#6f9bff;--bar:#332d1e}}
@@ -53,6 +53,22 @@ h1{font-size:22px;margin:0 0 4px}
   <div class="hint" id="live"></div>
 </section>
 <style>#fetch{border-color:var(--gold);color:var(--gold);font-weight:600}#fetch:disabled{opacity:.5;cursor:wait}#live a{color:var(--gold);margin-left:6px}.field.adj{border-width:1px}.field.adj input{font-size:16px;width:70px;padding:8px 0}</style>
+
+<style>
+.chart{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 18px 10px;margin-top:14px}
+.chart h2{font-size:15px;margin:0 0 2px}
+.chart h2 small{font-size:12px;font-weight:400;color:var(--mute);margin-left:6px}
+#chartbox{position:relative}
+#chart{width:100%;height:auto;display:block;touch-action:pan-y}
+#chart text{font-size:11px;fill:var(--mute);font-family:inherit}
+#tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;white-space:nowrap;display:none;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+#tip b{display:block;font-size:14px}
+</style>
+<section class="chart">
+  <h2>최근 60일 금시세<small>원/g · 국제 현물가 환산</small></h2>
+  <div id="chartbox"><svg id="chart" viewBox="0 0 720 240" role="img" aria-label="최근 60일 금시세 추이"></svg><div id="tip"></div></div>
+  <div class="hint" id="chartnote">그래프 불러오는 중...</div>
+</section>
 
 <style>
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0}
@@ -219,8 +235,76 @@ async function fetchPrice(){
 btn.onclick=fetchPrice;
 // 직접 입력하면 진행 중인 조회 결과가 입력값을 덮어쓰지 않도록 취소
 for(const id of ["price","m1","p1","reset"])$(id).addEventListener(id==="price"?"input":"click",e=>{if(e.isTrusted){reqId++;raw=null;btn.disabled=false;liveEl.textContent="직접 입력한 값으로 계산 중"}});
-adjEl.addEventListener("input",()=>{try{localStorage.setItem("gold-adj",adjEl.value)}catch(e){}show()});
+adjEl.addEventListener("input",()=>{try{localStorage.setItem("gold-adj",adjEl.value)}catch(e){}show();drawChart()});
 fetchPrice();
+// ---- 최근 60일 금시세 그래프 ----
+let hist=null;
+const NS="http://www.w3.org/2000/svg";
+function el(n,a,t){const e=document.createElementNS(NS,n);for(const k in a)e.setAttribute(k,a[k]);if(t!==undefined)e.textContent=t;return e}
+async function loadHistory(){
+  const note=$("chartnote");
+  try{
+    const h=await getJson("https://xaus.com/api/v1/history?days=90&compact=1",10000);
+    let pts=(h&&h.points||[]).filter(p=>p&&p.d&&Number(p.c)>0);
+    if(pts.length){const e=new Date(pts[pts.length-1].d+"T00:00:00Z");e.setUTCDate(e.getUTCDate()-60);const cut=e.toISOString().slice(0,10);pts=pts.filter(p=>p.d>=cut)}
+    if(pts.length<2)throw new Error("데이터 없음");
+    let fx={},flat=null;
+    try{
+      const a=pts[0].d,b=pts[pts.length-1].d;
+      let r;
+      try{r=await getJson(`https://api.frankfurter.dev/v1/${a}..${b}?base=USD&symbols=KRW`)}
+      catch(e){r=await getJson(`https://api.frankfurter.app/${a}..${b}?from=USD&to=KRW`)}
+      for(const d in r.rates)fx[d]=r.rates[d].KRW;
+    }catch(e){
+      const r=await getJson("https://open.er-api.com/v6/latest/USD");flat=Number(r.rates.KRW);
+    }
+    const dates=Object.keys(fx).sort();let last=dates.length?fx[dates[0]]:flat;
+    hist=pts.map(p=>{
+      for(const d of dates){if(d<=p.d)last=fx[d];else break}
+      return {d:p.d,usd:Number(p.c),krw:flat||last};
+    });
+    drawChart();
+    note.textContent=(flat?"환율은 최신값으로 고정해 환산했습니다. ":"일별 환율로 환산했습니다. ")+"마지막 점은 진행 중인 하루입니다. 시세 보정(%)이 그래프에도 적용됩니다.";
+  }catch(e){
+    $("chart").style.display="none";
+    note.textContent="그래프를 불러오지 못했습니다. (이 환경에서는 외부 시세 접속이 막혀 있을 수 있습니다.)";
+  }
+}
+function drawChart(){
+  if(!hist)return;
+  const svg=$("chart"),W=720,H=240,L=58,R=12,T=12,B=26,k=1+adj()/100;
+  const ys=hist.map(p=>p.usd/OZ*p.krw*k);
+  let mn=Math.min(...ys),mx=Math.max(...ys);const pad=(mx-mn)*0.12||mx*0.01;mn-=pad;mx+=pad;
+  const X=i=>L+(W-L-R)*i/(hist.length-1),Y=v=>T+(H-T-B)*(1-(v-mn)/(mx-mn));
+  svg.replaceChildren();
+  for(let i=0;i<=4;i++){
+    const v=mn+(mx-mn)*i/4,y=Y(v);
+    svg.appendChild(el("line",{x1:L,x2:W-R,y1:y,y2:y,stroke:"var(--line)","stroke-width":1}));
+    svg.appendChild(el("text",{x:L-8,y:y+4,"text-anchor":"end"},f(v)));
+  }
+  const n=hist.length,tickIdx=[0,Math.round((n-1)/4),Math.round((n-1)/2),Math.round(3*(n-1)/4),n-1];
+  for(const i of [...new Set(tickIdx)])svg.appendChild(el("text",{x:X(i),y:H-8,"text-anchor":i===0?"start":i===n-1?"end":"middle"},hist[i].d.slice(5)));
+  svg.appendChild(el("path",{d:ys.map((v,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1)).join(""),fill:"none",stroke:"var(--gold)","stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round"}));
+  svg.appendChild(el("circle",{cx:X(n-1),cy:Y(ys[n-1]),r:4,fill:"var(--gold)",stroke:"var(--card)","stroke-width":2}));
+  const cross=el("line",{y1:T,y2:H-B,stroke:"var(--mute)","stroke-width":1,"stroke-dasharray":"3 3",visibility:"hidden"}),dot=el("circle",{r:5,fill:"var(--gold)",stroke:"var(--card)","stroke-width":2,visibility:"hidden"});
+  svg.appendChild(cross);svg.appendChild(dot);
+  const hit=el("rect",{x:L,y:T,width:W-L-R,height:H-T-B,fill:"transparent"});svg.appendChild(hit);
+  const tip=$("tip");
+  function move(e){
+    const r=svg.getBoundingClientRect(),px=(e.clientX-r.left)/r.width*W;
+    const i=Math.max(0,Math.min(n-1,Math.round((px-L)/(W-L-R)*(n-1))));
+    cross.setAttribute("x1",X(i));cross.setAttribute("x2",X(i));cross.setAttribute("visibility","visible");
+    dot.setAttribute("cx",X(i));dot.setAttribute("cy",Y(ys[i]));dot.setAttribute("visibility","visible");
+    tip.replaceChildren();const b=document.createElement("b");b.textContent=f(ys[i])+"원/g";tip.append(b,hist[i].d);
+    tip.style.display="block";
+    const bx=svg.parentNode.getBoundingClientRect(),tx=X(i)/W*r.width;
+    tip.style.left=Math.min(r.width-tip.offsetWidth,Math.max(0,tx-tip.offsetWidth/2))+"px";
+    tip.style.top=Math.max(0,Y(ys[i])/H*r.height-tip.offsetHeight-12)+"px";
+  }
+  function out(){cross.setAttribute("visibility","hidden");dot.setAttribute("visibility","hidden");tip.style.display="none"}
+  hit.addEventListener("pointermove",move);hit.addEventListener("pointerdown",move);hit.addEventListener("pointerleave",out);
+}
+loadHistory();
 </script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
 </body>
