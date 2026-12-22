@@ -71,6 +71,17 @@ h1{font-size:22px;margin:0 0 4px}
 </section>
 
 <style>
+.opts{display:flex;flex-wrap:wrap;gap:18px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 18px;margin-top:14px;font-size:14px}
+.opts label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.opts select{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
+.opts input[type=checkbox]{width:16px;height:16px;accent-color:var(--gold)}
+</style>
+<section class="opts">
+  <label for="fee"><input id="fee" type="checkbox"> 수수료·부가세 포함 (원가에 269,995원 가산)</label>
+  <label for="view">보기 <select id="view"><option value="all">전체</option><option value="only">작은누나만 (133g)</option><option value="excl">작은누나 제외</option></select></label>
+</section>
+
+<style>
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0}
 .kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px}
 .kpi small{display:block;color:var(--mute);font-size:12px;margin-bottom:4px}
@@ -106,30 +117,30 @@ th.note{text-align:left}
 .foot{font-size:12px;color:var(--mute);margin-top:12px}
 </style>
 <section class="tbl">
-  <h2>매입 건별 현황</h2>
+  <h2 id="tblh">매입 건별 현황</h2>
   <div class="scroll">
   <table>
-    <thead><tr><th>매입일</th><th>수량(g)</th><th>거래단가</th><th>거래금액</th><th>현재금액</th><th>수익</th><th>수익률</th><th class="note">비고</th></tr></thead>
+    <thead><tr><th>매입일</th><th>수량(g)</th><th>거래단가</th><th id="thc">거래금액</th><th>현재금액</th><th>수익</th><th>수익률</th><th class="note">비고</th></tr></thead>
     <tbody id="rows"></tbody>
     <tfoot><tr id="total"></tr></tfoot>
   </table>
   </div>
 </section>
-<p class="foot">엑셀과 동일한 계산식: 거래금액 = 수량 × 거래단가, 현재금액 = 수량 × 현재단가, 수익 = 현재금액 − 거래금액, 수익률 = 수익 ÷ 거래금액. 부가세·수수료는 반영하지 않았습니다. 상승은 빨강, 하락은 파랑으로 표시합니다.</p>
+<p class="foot">엑셀과 동일한 계산식: 거래금액 = 수량 × 거래단가, 현재금액 = 수량 × 현재단가, 수익 = 현재금액 − 거래금액, 수익률 = 수익 ÷ 거래금액. 기본값은 부가세·수수료를 반영하지 않으며, "수수료·부가세 포함"을 켜면 엑셀에 적힌 부가세와 수수료 합계(269,995원)를 거래금액에 더해 계산합니다. 상승은 빨강, 하락은 파랑으로 표시합니다.</p>
 </div>
 
 <script>
 const LOTS=[
- {d:"2024-09-10",q:91,p:108510,n:""},
- {d:"2024-10-10",q:139,p:114030,n:""},
- {d:"2024-10-18",q:125,p:119660,n:""},
- {d:"2024-10-21",q:40,p:123280,n:""},
- {d:"2025-03-04",q:90,p:141970,n:"작은누나"},
- {d:"2025-03-04",q:43,p:141980,n:"작은누나"},
- {d:"2026-11-02",q:20,p:168900,n:""},
- {d:"2026-11-04",q:48,p:169750,n:""},
- {d:"2026-11-04",q:10,p:169970,n:""},
- {d:"2026-11-27",q:19,p:154900,n:""}
+ {d:"2024-09-10",q:91,p:108510,e:32582,n:""},
+ {d:"2024-10-10",q:139,p:114030,e:65846,n:""},
+ {d:"2024-10-18",q:125,p:119660,e:49357,n:""},
+ {d:"2024-10-21",q:40,p:123280,e:16269,n:""},
+ {d:"2025-03-04",q:90,p:141970,e:0,n:"작은누나"},
+ {d:"2025-03-04",q:43,p:141980,e:62304,n:"작은누나"},
+ {d:"2026-11-02",q:20,p:168900,e:11143,n:""},
+ {d:"2026-11-04",q:48,p:169750,e:0,n:""},
+ {d:"2026-11-04",q:10,p:169970,e:32494,n:""},
+ {d:"2026-11-27",q:19,p:154900,e:0,n:""}
 ];
 const BASE=160050;
 const $=i=>document.getElementById(i);
@@ -141,13 +152,16 @@ function parse(s){return parseInt(String(s).replace(/[^0-9]/g,""),10)||0}
 function calc(){
   const cur=parse($("price").value);
   let Q=0,C=0,H=0,html="",maxAbs=0.01;
-  const rows=LOTS.map(l=>{const c=l.q*l.p,h=l.q*cur,pr=h-c,r=c?pr/c:0;maxAbs=Math.max(maxAbs,Math.abs(r));Q+=l.q;C+=c;H+=h;return{l,c,h,pr,r}});
+  const view=$("view").value,fee=$("fee").checked;
+  const rows=LOTS.filter(l=>view==="all"||(view==="only")===(l.n==="작은누나")).map(l=>{const c=l.q*l.p+(fee?l.e:0),h=l.q*cur,pr=h-c,r=c?pr/c:0;maxAbs=Math.max(maxAbs,Math.abs(r));Q+=l.q;C+=c;H+=h;return{l,c,h,pr,r}});
   for(const x of rows){
     const w=Math.min(50,Math.abs(x.r)/maxAbs*50);
     const style=x.r>=0?`left:50%;width:${w}%;background:var(--up)`:`left:${50-w}%;width:${w}%;background:var(--down)`;
     html+=`<tr><td class="num">${x.l.d}</td><td class="num">${x.l.q}</td><td class="num">${f(x.l.p)}</td><td class="num">${f(x.c)}</td><td class="num">${f(x.h)}</td><td class="num ${cls(x.pr)}">${sg(x.pr)}</td><td><div class="rate"><div class="track"><i class="mid"></i><i class="fill" style="${style}"></i></div><span class="num ${cls(x.r)}" style="min-width:64px">${pc(x.r)}</span></div></td><td class="note">${x.l.n}</td></tr>`;
   }
   $("rows").innerHTML=html;
+  $("thc").textContent=fee?"거래금액(+수수료·부가세)":"거래금액";
+  $("tblh").textContent="매입 건별 현황"+(view==="only"?" · 작은누나만":view==="excl"?" · 작은누나 제외":"")+(fee?" · 수수료·부가세 포함":"");
   const P=H-C,R=C?P/C:0;
   $("total").innerHTML=`<td>합계</td><td class="num">${Q}</td><td class="num">${f(C/Q)}</td><td class="num">${f(C)}</td><td class="num">${f(H)}</td><td class="num ${cls(P)}">${sg(P)}</td><td class="num ${cls(R)}">${pc(R)}</td><td></td>`;
   const kr=$("k-rate");kr.textContent=pc(R);
@@ -160,6 +174,7 @@ function calc(){
   $("hint").textContent=diff===0?"엑셀에 입력된 현재단가와 같습니다.":`엑셀 기준값(${f(BASE)}원) 대비 ${sg(diff)}원`;
 }
 function fmtInput(){const v=parse($("price").value);$("price").value=v?f(v):""}
+$("fee").addEventListener("change",calc);$("view").addEventListener("change",calc);
 $("price").addEventListener("input",()=>{fmtInput();calc()});
 $("m1").onclick=()=>{$("price").value=f(Math.max(0,parse($("price").value)-1000));calc()};
 $("p1").onclick=()=>{$("price").value=f(parse($("price").value)+1000);calc()};
