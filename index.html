@@ -37,12 +37,11 @@ h1{font-size:22px;margin:0 0 4px}
 <section class="input">
   <div>
     <label for="price">현재단가 (원/g)</label>
-    <div class="field"><input id="price" type="text" inputmode="numeric" value="160,050" autocomplete="off"><span>원/g</span></div>
+    <div class="field"><input id="price" type="text" inputmode="numeric" value="" placeholder="조회 중..." autocomplete="off"><span>원/g</span></div>
   </div>
   <div class="btns">
     <button id="m1" type="button">−1,000</button>
     <button id="p1" type="button">+1,000</button>
-    <button id="reset" type="button">엑셀 기준값(160,050)</button>
   </div>
   <div class="btns"><button id="fetch" type="button">실시간 금시세 조회</button></div>
   <div>
@@ -59,13 +58,15 @@ h1{font-size:22px;margin:0 0 4px}
 .chart h2{font-size:15px;margin:0 0 2px}
 .chart h2 small{font-size:12px;font-weight:400;color:var(--mute);margin-left:6px}
 #chartbox{position:relative}
+.chart h2{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+.chart h2 select{margin-left:auto;font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 8px}
 #chart{width:100%;height:auto;display:block;touch-action:pan-y}
 #chart text{font-size:11px;fill:var(--mute);font-family:inherit}
 #tip{position:absolute;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;white-space:nowrap;display:none;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 #tip b{display:block;font-size:14px}
 </style>
 <section class="chart">
-  <h2>최근 60일 금시세<small>원/g · 국제 현물가 환산</small></h2>
+  <h2><span id="ctitle">최근 60일 금시세</span><small>원/g · 국제 현물가 환산</small><select id="range" aria-label="그래프 기간"><option value="60" selected>최근 60일</option><option value="30">최근 30일</option><option value="10">최근 10일</option></select></h2>
   <div id="chartbox"><svg id="chart" viewBox="0 0 720 240" role="img" aria-label="최근 60일 금시세 추이"></svg><div id="tip"></div></div>
   <div class="hint" id="chartnote">그래프 불러오는 중...</div>
 </section>
@@ -142,7 +143,6 @@ const LOTS=[
  {d:"2026-11-04",q:10,p:169970,e:32494,n:""},
  {d:"2026-11-27",q:19,p:154900,e:0,n:""}
 ];
-const BASE=160050;
 const $=i=>document.getElementById(i);
 const f=n=>Math.round(n).toLocaleString("ko-KR");
 const sg=n=>(n>0?"+":n<0?"−":"")+f(Math.abs(n));
@@ -151,6 +151,8 @@ const cls=n=>n>0?"up":n<0?"down":"";
 function parse(s){return parseInt(String(s).replace(/[^0-9]/g,""),10)||0}
 function calc(){
   const cur=parse($("price").value);
+  if(!cur){$("hint").textContent="현재 시세를 조회하는 중입니다. 조회되지 않으면 현재단가를 직접 입력해 주세요.";return}
+  $("hint").textContent="";
   let Q=0,C=0,H=0,html="",maxAbs=0.01;
   const view=$("view").value,fee=$("fee").checked;
   const rows=LOTS.filter(l=>view==="all"||(view==="only")===(l.n==="작은누나")).map(l=>{const c=l.q*l.p+(fee?l.e:0),h=l.q*cur,pr=h-c,r=c?pr/c:0;maxAbs=Math.max(maxAbs,Math.abs(r));Q+=l.q;C+=c;H+=h;return{l,c,h,pr,r}});
@@ -170,15 +172,12 @@ function calc(){
   $("k-qty").textContent=`보유 ${Q}g`;
   $("k-cost").textContent=f(C)+"원";
   $("k-avg").textContent=`평균 매입단가 ${f(C/Q)}원/g`;
-  const diff=cur-BASE;
-  $("hint").textContent=diff===0?"엑셀에 입력된 현재단가와 같습니다.":`엑셀 기준값(${f(BASE)}원) 대비 ${sg(diff)}원`;
 }
 function fmtInput(){const v=parse($("price").value);$("price").value=v?f(v):""}
 $("fee").addEventListener("change",calc);$("view").addEventListener("change",calc);
 $("price").addEventListener("input",()=>{fmtInput();calc()});
 $("m1").onclick=()=>{$("price").value=f(Math.max(0,parse($("price").value)-1000));calc()};
 $("p1").onclick=()=>{$("price").value=f(parse($("price").value)+1000);calc()};
-$("reset").onclick=()=>{$("price").value=f(BASE);calc()};
 calc();
 
 // ---- 실시간 금시세 조회 ----
@@ -245,11 +244,12 @@ async function fetchPrice(){
   }catch(e){errs.push("Claude 검색: "+(e&&e.message||e))}
   if(my!==reqId)return;
   setLive("시세 조회에 실패했습니다. 현재단가를 직접 입력하거나 다시 조회해 주세요.");
+  if(!parse($("price").value))$("hint").textContent="시세를 가져오지 못했습니다. 현재단가를 직접 입력해 주세요.";
   btn.disabled=false;
 }
 btn.onclick=fetchPrice;
 // 직접 입력하면 진행 중인 조회 결과가 입력값을 덮어쓰지 않도록 취소
-for(const id of ["price","m1","p1","reset"])$(id).addEventListener(id==="price"?"input":"click",e=>{if(e.isTrusted){reqId++;raw=null;btn.disabled=false;liveEl.textContent="직접 입력한 값으로 계산 중"}});
+for(const id of ["price","m1","p1"])$(id).addEventListener(id==="price"?"input":"click",e=>{if(e.isTrusted){reqId++;raw=null;btn.disabled=false;liveEl.textContent="직접 입력한 값으로 계산 중"}});
 adjEl.addEventListener("input",()=>{try{localStorage.setItem("gold-adj",adjEl.value)}catch(e){}show();drawChart()});
 fetchPrice();
 // ---- 최근 60일 금시세 그래프 ----
@@ -287,18 +287,22 @@ async function loadHistory(){
 }
 function drawChart(){
   if(!hist)return;
+  const days=+$("range").value||60,e=new Date(hist[hist.length-1].d+"T00:00:00Z");e.setUTCDate(e.getUTCDate()-days);
+  const cut=e.toISOString().slice(0,10),data=hist.filter(p=>p.d>=cut);
+  $("ctitle").textContent="최근 "+days+"일 금시세";
+  if(data.length<2){$("chart").replaceChildren();return}
   const svg=$("chart"),W=720,H=240,L=58,R=12,T=12,B=26,k=1+adj()/100;
-  const ys=hist.map(p=>p.usd/OZ*p.krw*k);
+  const ys=data.map(p=>p.usd/OZ*p.krw*k);
   let mn=Math.min(...ys),mx=Math.max(...ys);const pad=(mx-mn)*0.12||mx*0.01;mn-=pad;mx+=pad;
-  const X=i=>L+(W-L-R)*i/(hist.length-1),Y=v=>T+(H-T-B)*(1-(v-mn)/(mx-mn));
+  const X=i=>L+(W-L-R)*i/(data.length-1),Y=v=>T+(H-T-B)*(1-(v-mn)/(mx-mn));
   svg.replaceChildren();
   for(let i=0;i<=4;i++){
     const v=mn+(mx-mn)*i/4,y=Y(v);
     svg.appendChild(el("line",{x1:L,x2:W-R,y1:y,y2:y,stroke:"var(--line)","stroke-width":1}));
     svg.appendChild(el("text",{x:L-8,y:y+4,"text-anchor":"end"},f(v)));
   }
-  const n=hist.length,tickIdx=[0,Math.round((n-1)/4),Math.round((n-1)/2),Math.round(3*(n-1)/4),n-1];
-  for(const i of [...new Set(tickIdx)])svg.appendChild(el("text",{x:X(i),y:H-8,"text-anchor":i===0?"start":i===n-1?"end":"middle"},hist[i].d.slice(5)));
+  const n=data.length,tickIdx=[0,Math.round((n-1)/4),Math.round((n-1)/2),Math.round(3*(n-1)/4),n-1];
+  for(const i of [...new Set(tickIdx)])svg.appendChild(el("text",{x:X(i),y:H-8,"text-anchor":i===0?"start":i===n-1?"end":"middle"},data[i].d.slice(5)));
   svg.appendChild(el("path",{d:ys.map((v,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1)).join(""),fill:"none",stroke:"var(--gold)","stroke-width":2,"stroke-linejoin":"round","stroke-linecap":"round"}));
   svg.appendChild(el("circle",{cx:X(n-1),cy:Y(ys[n-1]),r:4,fill:"var(--gold)",stroke:"var(--card)","stroke-width":2}));
   const cross=el("line",{y1:T,y2:H-B,stroke:"var(--mute)","stroke-width":1,"stroke-dasharray":"3 3",visibility:"hidden"}),dot=el("circle",{r:5,fill:"var(--gold)",stroke:"var(--card)","stroke-width":2,visibility:"hidden"});
@@ -310,7 +314,7 @@ function drawChart(){
     const i=Math.max(0,Math.min(n-1,Math.round((px-L)/(W-L-R)*(n-1))));
     cross.setAttribute("x1",X(i));cross.setAttribute("x2",X(i));cross.setAttribute("visibility","visible");
     dot.setAttribute("cx",X(i));dot.setAttribute("cy",Y(ys[i]));dot.setAttribute("visibility","visible");
-    tip.replaceChildren();const b=document.createElement("b");b.textContent=f(ys[i])+"원/g";tip.append(b,hist[i].d);
+    tip.replaceChildren();const b=document.createElement("b");b.textContent=f(ys[i])+"원/g";tip.append(b,data[i].d);
     tip.style.display="block";
     const bx=svg.parentNode.getBoundingClientRect(),tx=X(i)/W*r.width;
     tip.style.left=Math.min(r.width-tip.offsetWidth,Math.max(0,tx-tip.offsetWidth/2))+"px";
@@ -319,6 +323,7 @@ function drawChart(){
   function out(){cross.setAttribute("visibility","hidden");dot.setAttribute("visibility","hidden");tip.style.display="none"}
   hit.addEventListener("pointermove",move);hit.addEventListener("pointerdown",move);hit.addEventListener("pointerleave",out);
 }
+$("range").addEventListener("change",drawChart);
 loadHistory();
 </script>
 <script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input,textarea,select').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
